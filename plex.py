@@ -873,13 +873,15 @@ class Client:
 
     def generate_main_epg(self, file_list):
         main_epg = f'{self.data_path}/epg.xml'
+        # Build beside the live file and swap it in, so readers never see a partial EPG
+        tmp_epg = main_epg + ".tmp"
 
         unique_channels = set()
         channel_elements = []
 
         start_time = time.time()
         # Open the output file in write mode with streaming support
-        with open(main_epg, "wb") as f_out:
+        with open(tmp_epg, "wb") as f_out:
             f_out.write(b'<?xml version="1.0" ?>\n')
             f_out.write(b'<tv generator-info-name="merged-script">\n')
 
@@ -919,6 +921,7 @@ class Client:
 
             # Close the root element in the output file
             f_out.write(b'</tv>')
+        os.replace(tmp_epg, main_epg)
         print(f"[DEBUG - {self.client_name.upper()}] Stations Processed Through {ch_file}...")
         print(f"[DEBUG - {self.client_name.upper()}] Programs Processed Through {p_file}...")
         print(f"[DEBUG - {self.client_name.upper()}] Number Stations identified: {num_of_channels}")
@@ -929,8 +932,10 @@ class Client:
         start_time = time.time()
         # **GZIP Compression Step**
         gzip_file = main_epg + ".gz"
-        with open(main_epg, "rb") as f_in, gzip.open(gzip_file, "wb") as f_out:
+        tmp_gzip = gzip_file + ".tmp"
+        with open(main_epg, "rb") as f_in, gzip.open(tmp_gzip, "wb") as f_out:
             shutil.copyfileobj(f_in, f_out)
+        os.replace(tmp_gzip, gzip_file)
 
         elapsed_time = time.time() - start_time
         print(f'[DEBUG - {self.client_name.upper()}] Compressed EPG FIle Created Elapsed time: {elapsed_time:.2f} seconds.')
