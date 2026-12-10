@@ -670,6 +670,7 @@ class Client:
         session.mount("https://", adapter)
 
         has_error = False
+        response = None
         try:
             response = session.get(url, params=epg_params, headers=epg_headers, timeout=10)
             response.raise_for_status()
@@ -686,6 +687,9 @@ class Client:
             session.close()
         del session
         gc.collect()
+
+        if has_error or response is None:
+            return None
 
         if response.status_code != 200:
             print(f'[ERROR - {self.client_name.upper()}] EPG HTTP Failure {response.status_code}')
@@ -709,6 +713,9 @@ class Client:
 
     def process_station(self, station, date, epg_channels):
         response_content = self.read_epg_from_api(date, epg_channels.get(station))
+        if response_content is None:
+            print(f"[WARNING - {self.client_name.upper()}] No EPG data for {station} on {date}")
+            return
         modified_content = re.sub(r'<\?xml\s+version="1.0"\s*\?>', '', response_content)
 
         date_folder = Path(f"{self.data_path}/{date}")
@@ -793,6 +800,8 @@ class Client:
     def epg(self, args=None):
         print(f"[DEBUG - {self.client_name.upper()}] Running EPG Call")
         channels_by_geo, error = self.channels(args)
+        if error or not channels_by_geo:
+            return error or f'[ERROR - {self.client_name.upper()}] No channels available for EPG'
         epg_channels = self.generate_epg_station_list(channels_by_geo)
 
         if epg_channels:
