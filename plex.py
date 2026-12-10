@@ -95,11 +95,11 @@ class Client:
 
         if error:
             print(error)
-            return None, None, None, error
+            return None, None, error
 
         if tokenResponse.status_code not in (200, 201):
             print(f"HTTP: {tokenResponse.status_code}: {tokenResponse.text}")
-            return None, None, None, tokenResponse.text
+            return None, None, tokenResponse.text
         else:
             resp = tokenResponse.json()
 
@@ -359,7 +359,9 @@ class Client:
                 return None, error
 
             genre_list = self.call_genre_api(local_headers)
-            if genre_list is None: return None
+            if genre_list is None:
+                error = f'[ERROR - {self.client_name.upper()}] Unable to load genres for {geo_code.upper()}'
+                return None, error
 
             geo_genre = {geo_code: genre_list}
             genres.update(geo_genre)
@@ -376,7 +378,9 @@ class Client:
                     failure = False
                 else:
                     print(f'[INFO - {self.client_name.upper()}] No Token: Generate Token for {geo_code.upper()}')
-                    token_keychain = self.token({'regions': geo_code})
+                    token_keychain, error = self.token({'regions': geo_code})
+                    if error or token_keychain is None:
+                        return None, error
                     i += 1
             if failure:
                 error = f'[INFO - {self.client_name.upper()}] No Token Located for {geo_code.upper()}'
@@ -428,7 +432,10 @@ class Client:
             local_token_keychain = self.token_keychain.copy()
             for elem in geo_list:
                 if not elem in local_token_keychain:
-                    local_token_keychain, error = self.token({'regions': elem})
+                    new_token_keychain, error = self.token({'regions': elem})
+                    if error or new_token_keychain is None:
+                        return None, error
+                    local_token_keychain = new_token_keychain
 
             with self.lock:
                 self.token_keychain = local_token_keychain
