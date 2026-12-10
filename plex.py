@@ -255,11 +255,24 @@ class Client:
 
         filtered_tmsid = {k: v for k, v in tmsid_dict.items() if v.get("tmsid")}
 
+        # Channel IDs differ between Plex lineups, so a slug that maps to a single station ID is the second way to match
+        slug_tmsid = {}
+        ambiguous_slugs = set()
+        for row in filtered_tmsid.values():
+            slug = row.get('slug')
+            if not slug:
+                continue
+            if slug in slug_tmsid and slug_tmsid[slug]['tmsid'] != row['tmsid']:
+                ambiguous_slugs.add(slug)
+            slug_tmsid[slug] = row
+        for slug in ambiguous_slugs:
+            del slug_tmsid[slug]
+
         print(f'[INFO - {self.client_name.upper()}] Updating TMSID for {len(filtered_tmsid)} items')
         for elem in listing:
             key = listing.get(elem).get('id')
 
-            if (tmsid_data := filtered_tmsid.get(key)):
+            if (tmsid_data := filtered_tmsid.get(key) or slug_tmsid.get(listing.get(elem).get('slug'))):
                 update_data = {'tmsid': tmsid_data['tmsid']}
 
                 if tmsid_data.get('time_shift'):
