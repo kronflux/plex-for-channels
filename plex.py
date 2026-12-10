@@ -336,8 +336,8 @@ class Client:
         error = None
         # print(f"[DEBUG - {self.client_name.upper()}:generate_channels_by_geo] Begin Function")
         channels_by_geo = {}
-        local_headers = self.headers
-        local_params = self.params
+        local_headers = self.headers.copy()
+        local_params = self.params.copy()
         local_x_forward = self.x_forward.copy()
 
         token_keychain, error = self.token(args)
