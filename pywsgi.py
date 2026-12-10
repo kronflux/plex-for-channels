@@ -476,7 +476,7 @@ def default_epg():
         return send_file(
             file_path, 
             mimetype='application/xml; charset=utf-8',
-            headers={'Cache-Control': 'public, max-age=3600'}  # Cache for 1 hour
+            max_age=3600  # Cache for 1 hour
         )
     except FileNotFoundError:
         return "EPG is still being generated. Please try again shortly.", 503
