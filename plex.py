@@ -71,13 +71,13 @@ class Client:
 
 
 # ==== Token Management ====
-    def call_token_api(self, local_headers, local_params, local_token_sessionAt, tokenResponse):
+    def call_token_api(self, local_headers, local_params, local_token_sessionAt, tokenResponse, force=False):
         url = 'https://clients.plex.tv/api/v2/users/anonymous'
         error = None
         local_token_expires_in = self.token_expires_in
         local_client_name = self.client_name
 
-        if self.isTimeExpired(local_token_sessionAt, local_token_expires_in) or (tokenResponse is None):
+        if force or self.isTimeExpired(local_token_sessionAt, local_token_expires_in) or (tokenResponse is None):
             # print(f"[INFO - {self.client_name.upper()}] Call {local_client_name} Token API Call")
             local_token_sessionAt = time.time()
             session = requests.Session()
@@ -116,7 +116,7 @@ class Client:
             geo_list = list(set(geo_list))
         return geo_list
 
-    def token(self, args):
+    def token(self, args, force=False):
         import inspect
         print(f"[DEBUG] token() call depth: {len(inspect.stack())}")
         error= None
@@ -137,7 +137,7 @@ class Client:
 
             token_headers.update({"X-Forwarded-For": local_x_forward.get(geo_code)})
             tokenResponse = local_tokenResponses.get(geo_code)
-            tokenResponse, local_token_sessionAt, error = self.call_token_api(token_headers, token_params, local_token_keychain.get(geo_code, {}).get('token_sessionAt', 0), tokenResponse)
+            tokenResponse, local_token_sessionAt, error = self.call_token_api(token_headers, token_params, local_token_keychain.get(geo_code, {}).get('token_sessionAt', 0), tokenResponse, force)
 
             if error: return None, error
 
@@ -1085,7 +1085,7 @@ class Client:
                 try:
                     geo_codes = list(self.x_forward.keys())
                     for geo in geo_codes:
-                        self.token({'regions': geo})
+                        self.token({'regions': geo}, force=True)
                     print(f"[INFO - {self.client_name.upper()}] Background token refresh complete")
                 except Exception as e:
                     print(f"[WARNING - {self.client_name.upper()}] Token refresh failed: {e}")
