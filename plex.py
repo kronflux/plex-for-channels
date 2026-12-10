@@ -574,12 +574,6 @@ class Client:
             m3u += f",{s.get('name') or s.get('call_sign')}\n"
             m3u += f"{stream_path}\n\n"
 
-        # Send stream map to proxy
-        try:
-            requests.post(f"{base_url}/register", json=self.proxy_map)
-        except Exception as e:
-            print(f"[WARNING - {self.client_name.upper()}] Failed to register stream map: {e}")
-
         return m3u
 
     def generate_playlist(self, provider, args, host):

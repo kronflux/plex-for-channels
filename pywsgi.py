@@ -202,16 +202,6 @@ def monitor_thread(provider):
 
 # === Proxy Routes ===
 
-@app.route('/register', methods=['POST'])
-def register():
-    """
-    Accepts POSTed JSON body with {slug: stream_url} entries and merges them into the stream_map.
-    """
-    new_map = request.get_json(force=True)
-    with map_lock:
-        stream_map.update(new_map)
-    return "OK", 200
-
 @app.route('/stream/<slug>')
 def stream(slug):
     """
@@ -494,17 +484,6 @@ def region_epg(region):
 
 # === Main App Routes ===
 
-@app.post("/register")
-def register_proxy_map():
-    """Register stream URLs with the proxy service."""
-    try:
-        data = request.get_json()
-        with map_lock:
-            stream_map.update(data)
-        return "Proxy map updated", 200
-    except Exception as e:
-        return f"Failed to register proxy map: {e}", 500
-
 @app.route("/")
 def index():
     """Render the main index page with provider options."""
@@ -544,6 +523,10 @@ def playlist(provider):
     if error: 
         return error, 500
         
+    # Make the playlist's stream URLs resolvable by the /stream and /hls routes
+    with map_lock:
+        stream_map.update(providers[provider].proxy_map)
+
     response = Response(m3u, content_type='audio/x-mpegurl')
     return response
 
