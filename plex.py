@@ -203,31 +203,39 @@ class Client:
         return genres
 
     def update_gracenote_tmsids(self, listing):
-        plex_tmsid_url = "https://raw.githubusercontent.com/jgomez177/plex-for-channels/main/plex_tmsid.csv"
+        plex_tmsid_url = "https://raw.githubusercontent.com/kronflux/plex-for-channels/main/plex_tmsid.csv"
         plex_custom_tmsid = 'plex_data/plex_custom_tmsid.csv'
+
+        # The CSV shipped beside this module is used when the download fails
+        bundled_tmsid = Path(__file__).with_name('plex_tmsid.csv')
+        csv_lines = None
 
         session = requests.Session()
         try:
             # print(f'[INFO - {self.client_name.upper()}] Call {local_client_name} Genre API')
             response = session.get(plex_tmsid_url, timeout=300)
+            if response.status_code == 200:
+                csv_lines = response.text.splitlines()
+            else:
+                print(f'[ERROR - {self.client_name.upper()}] {response.status_code}: Unable to download TMSID Data.')
         except requests.ConnectionError as e:
             error = f"Connection Error. {str(e)}"
             print(f'[ERROR - {self.client_name.upper()}] {error}')
-            print(f'[ERROR - {self.client_name.upper()}] Unable to access TMSID Data. No changes made.')
-            return listing
         finally:
             # print(f'[INFO - {self.client_name.upper()}] Close {local_client_name} Genre API session')
             session.close()
             del session
             gc.collect()
 
-        # Check if request was successful
-        if response.status_code == 200:
-            # Read in the CSV data
-            reader = csv.DictReader(response.text.splitlines())
-        else:
-            print(f'[ERROR - {self.client_name.upper()}] {response.status_code}: Unable to access TMSID Data. No changes made.')
-            return listing
+        if csv_lines is None:
+            try:
+                csv_lines = bundled_tmsid.read_text(encoding='utf-8').splitlines()
+                print(f'[INFO - {self.client_name.upper()}] Using bundled TMSID Data')
+            except OSError:
+                print(f'[ERROR - {self.client_name.upper()}] Unable to access TMSID Data. No changes made.')
+                return listing
+
+        reader = csv.DictReader(csv_lines)
 
         tmsid_dict = {}
         tmsid_custom_dict = {}
