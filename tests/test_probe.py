@@ -110,3 +110,20 @@ def test_two_failures_fail_the_check_and_sleep_once():
     assert not passed and result.result == "gone"
     assert slept == [5]
     assert len(get.calls) == 2
+
+
+def test_segment_served_with_a_video_content_type_is_ok():
+    get = router({
+        BASE: FakeResponse(200, MASTER, HLS, url=BASE),
+        "http://example.test/live/high/index.m3u8": FakeResponse(200, MEDIA, HLS),
+        "http://example.test/live/high/seg2.ts": FakeResponse(200, b"G" * 5000, {"Content-Type": "video/mp2t"}),
+    })
+    assert probe(BASE, get=get) == ProbeResult("ok", 1080, 5060000)
+
+
+def test_segment_with_a_video_content_type_but_no_bytes_is_empty():
+    get = router({
+        BASE: FakeResponse(200, MEDIA, HLS, url=BASE),
+        "http://example.test/live/seg2.ts": FakeResponse(200, b"", {"Content-Type": "video/mp2t"}),
+    })
+    assert probe(BASE, get=get).result == "empty"

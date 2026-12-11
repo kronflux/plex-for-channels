@@ -67,8 +67,6 @@ def _fetch(url, headers, get, limit):
             return "unreachable", b"", url, ""
         final_url = getattr(response, "url", None) or url
         content_type = str(_header(response.headers, "content-type")).lower()
-        if content_type.startswith(("video/", "audio/")):
-            return None, b"", final_url, content_type
         chunks, size = [], 0
         try:
             for chunk in response.iter_content(chunk_size=min(8192, limit)):
