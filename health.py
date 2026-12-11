@@ -118,9 +118,11 @@ def probe(url, headers=None, get=requests.get):
     verdict, data, final_url, content_type = _fetch(url, headers, get, MAX_READ)
     if verdict:
         return _failure(verdict)
-    if content_type.startswith(("video/", "audio/")):
-        return ProbeResult("ok", None, None)
     if not _is_playlist(data):
+        # Playlists are also served with audio/ content types, so the body is
+        # looked at first; only other media counts as a direct stream.
+        if content_type.startswith(("video/", "audio/")):
+            return ProbeResult("ok", None, None)
         return _failure("not-a-stream")
 
     lines = data.decode("utf-8", "replace").splitlines()
@@ -209,8 +211,11 @@ class HealthStore:
                 or not isinstance(data.get("cycles", {}), dict)):
             self.log("health file ignored: unexpected content")
             return
-        self.streams = data["streams"]
-        self.cycles = data.get("cycles", {})
+        # Entries that are not objects are dropped, so a damaged file cannot break a route.
+        self.streams = {key: value for key, value in data["streams"].items()
+                        if isinstance(value, dict)}
+        self.cycles = {key: value for key, value in data.get("cycles", {}).items()
+                       if isinstance(value, dict)}
 
     def save(self):
         with self._lock:

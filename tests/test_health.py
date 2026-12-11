@@ -208,3 +208,16 @@ def test_sources_are_checked_side_by_side(tmp_path):
     summaries = checker.run_cycle(pairs)
     assert summaries == {"plex": summaries["plex"], "roku": summaries["roku"]}
     assert store.get("plex-1")["last"] == "ok" and store.get("roku-1")["last"] == "ok"
+
+
+def test_a_health_file_with_odd_entries_is_read_without_error(tmp_path):
+    import json
+    from health import HealthStore
+    path = tmp_path / "health.json"
+    path.write_text(json.dumps({"version": 1, "cycles": {"roku": "x"},
+                                "streams": {"roku-1": "broken", "roku-2": {"fails": 2, "hidden": True}}}))
+    store = HealthStore(path, log=lambda *a: None)
+    store.load()
+    assert store.is_hidden("roku-1") is False and store.get("roku-1") is None
+    assert store.is_hidden("roku-2") is True
+    assert store.cycles == {}

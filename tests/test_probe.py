@@ -136,3 +136,15 @@ def test_too_many_requests_is_throttled_not_a_failure():
     passed, result = check_stream(lambda: BASE, {}, sleep=naps.append, get=get)
     assert passed is None and result.result == "throttled"
     assert naps == [] and len(get.calls) == 2
+
+
+def test_playlist_served_with_an_audio_content_type_is_still_followed():
+    audio = {"Content-Type": "audio/x-mpegurl"}
+    get = router({
+        BASE: FakeResponse(200, MASTER, audio, url=BASE),
+        "http://example.test/live/high/index.m3u8": FakeResponse(200, MEDIA, audio),
+        "http://example.test/live/high/seg2.ts": FakeResponse(404),
+    })
+    assert probe(BASE, get=get).result == "gone"
+    empty = router({BASE: FakeResponse(200, "#EXTM3U\n#EXT-X-VERSION:3\n", audio)})
+    assert probe(BASE, get=empty).result == "empty"
