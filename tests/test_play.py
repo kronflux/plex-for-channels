@@ -87,3 +87,12 @@ def test_play_route_redirects_and_unknown_is_404(server, make_hub, monkeypatch):
     assert response.headers["Location"] == "https://roku.test/roku-1.m3u8"
     assert client.get("/play/roku-9").status_code == 404
     assert client.get("/play/all-nothing").status_code == 404
+
+
+def test_each_test_is_capped_by_the_time_left():
+    calls = []
+    names = ["roku", "samsung", "pluto"]
+    get = getter({f"https://{n}.test/live.m3u8": 503 for n in names}, calls)
+    ticks = iter([0, 0, 6, 7.5])
+    pick_stream(members(*names), url_for, Store(), get=get, clock=lambda: next(ticks))
+    assert [kwargs["timeout"] for _, kwargs in calls] == [(3, 3), (1.0, 1.0), (0.25, 0.25)]

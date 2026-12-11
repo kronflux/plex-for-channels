@@ -107,3 +107,20 @@ def test_guides_are_refreshed_merged_and_served(server, make_hub, monkeypatch):
     assert '<channel id="roku:g1">' in merged and '<channel id="pluto:g1">' in merged
     assert 'channel="pluto:g1"' in merged
     assert client.get("/all/epg.xml").status_code == 200
+
+
+def test_checks_off_ignores_hidden_flags_left_in_the_store(server, make_hub):
+    from registry import pick_stream
+    hub = make_hub(FakeSource("roku", ["CBC News"]), FakeSource("pluto", ["CBC News"]), check_streams=False)
+    hide(hub.store, "roku-1")
+    hub.regroup(schedule_for(hub, {"roku-1": TITLES, "pluto-1": TITLES}))
+    members = hub.members_for("all-cbcnews")
+    assert [m["id"] for m in members] == ["roku-1", "pluto-1"]
+    asked = []
+
+    def get(url, **kwargs):
+        asked.append(url)
+        return FakeResponse(200, b"#EXTM3U")
+
+    assert pick_stream(members, hub.stream_url, hub.view, get=get) == "https://roku.test/roku-1.m3u8"
+    assert asked == ["https://roku.test/roku-1.m3u8"]

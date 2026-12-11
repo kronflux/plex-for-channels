@@ -218,8 +218,13 @@ def pick_stream(members, url_for, store, get=requests.get, clock=time.monotonic)
     for member in members:
         if store.is_hidden(member["id"]):
             continue
-        if tested >= PLAY_MAX_TESTED or clock() - started >= PLAY_MAX_SECONDS:
+        if tested >= PLAY_MAX_TESTED:
             break
+        remaining = PLAY_MAX_SECONDS - (clock() - started)
+        if remaining <= 0:
+            break
+        # Connecting and reading each get half of the time left, at most 3 seconds
+        limit = min(PLAY_TIMEOUT[0], remaining / 2)
         url = url_for(member)
         if not url:
             continue
@@ -229,7 +234,7 @@ def pick_stream(members, url_for, store, get=requests.get, clock=time.monotonic)
         headers = {"User-Agent": BROWSER_AGENT}
         headers.update(member.get("headers") or {})
         try:
-            response = get(url, headers=headers, timeout=PLAY_TIMEOUT, stream=True)
+            response = get(url, headers=headers, timeout=(limit, limit), stream=True)
         except (requests.RequestException, OSError, ValueError):
             continue
         try:
@@ -241,6 +246,23 @@ def pick_stream(members, url_for, store, get=requests.get, clock=time.monotonic)
         finally:
             response.close()
     return first_url or url_for(members[0])
+
+
+class HealthView:
+    """Health results as the playlists use them: nothing counts as failed when checks are off."""
+
+    def __init__(self, hub):
+        self._hub = hub
+
+    def is_hidden(self, channel_id):
+        return self._hub.is_hidden(channel_id)
+
+    def get(self, channel_id):
+        record = self._hub.store.get(channel_id)
+        if record and not self._hub.check_streams:
+            record["fails"] = 0
+            record["hidden"] = False
+        return record
 
 
 class Hub:
@@ -257,6 +279,7 @@ class Hub:
         self.checker = checker
         self.log = log
         self.now = now
+        self.view = HealthView(self)
         self.grouper = Grouper()
         self.entries = []
         self._entries_by_id = {}
@@ -314,7 +337,7 @@ class Hub:
     def regroup(self, schedules=None):
         """Rebuild the combined list; compare schedules only when they are given."""
         with self._lock:
-            entries = self.grouper.update(self.registry.all_channels(), schedules, self.store)
+            entries = self.grouper.update(self.registry.all_channels(), schedules, self.view)
             self.entries = entries
             self._entries_by_id = {entry["id"]: entry for entry in entries}
         return entries

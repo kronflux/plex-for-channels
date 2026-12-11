@@ -433,7 +433,7 @@ def play(channel_id):
     members = hub.members_for(channel_id) if hub is not None else []
     if not members:
         return abort(404)
-    url = multi.pick_stream(members, hub.stream_url, hub.store)
+    url = multi.pick_stream(members, hub.stream_url, hub.view)
     if not url:
         return abort(502)
     return redirect(url, code=302)
@@ -697,11 +697,13 @@ def run_forever(name, job, first_delay, interval):
     """Run a job now and then at a fixed interval; one failed run does not end the loop."""
     time.sleep(first_delay)
     while True:
+        started = time.monotonic()
         try:
             job()
         except Exception as e:
             print(f"[ERROR - SOURCES] {name} failed: {type(e).__name__}")
-        time.sleep(interval)
+        # The next run starts one interval after this one started
+        time.sleep(max(1.0, interval - (time.monotonic() - started)))
 
 def background_jobs(target_hub):
     """The recurring jobs of the sources as (name, job, first delay, interval)."""

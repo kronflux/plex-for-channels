@@ -68,3 +68,25 @@ def test_index_links_the_sources(server, make_hub):
     server.hub = make_hub(FakeSource("roku", ["A"]))
     body = server.app.test_client().get("/").get_data(as_text=True)
     assert "/roku/playlist.m3u" in body and "/all/playlist.m3u" in body and "/status" in body
+
+
+def test_jobs_keep_their_period_whatever_a_run_takes(server, monkeypatch):
+    naps = []
+    clock = iter([100.0, 130.0, 200.0, 215.0])
+
+    class Stop(Exception):
+        pass
+
+    def fake_sleep(seconds):
+        naps.append(seconds)
+        if len(naps) == 3:
+            raise Stop
+
+    monkeypatch.setattr(server.time, "sleep", fake_sleep)
+    monkeypatch.setattr(server.time, "monotonic", lambda: next(clock))
+    try:
+        server.run_forever("job", lambda: None, 5, 60)
+    except Stop:
+        pass
+    # first delay, then 60 minus the 30 second run, then 60 minus the 15 second run
+    assert naps == [5, 30.0, 45.0]
