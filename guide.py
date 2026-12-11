@@ -14,7 +14,8 @@ from sources.base import http_get
 def _write_filtered(inputs, out_path):
     """Write the kept channels, then their programmes, of every input.
 
-    inputs is a list of (stream, keep_ids). Channels go straight to the
+    inputs is a list of (stream, keep_ids, prefix); the prefix is put in front
+    of every kept channel id. Channels go straight to the
     temporary file; programmes are spooled aside so the channels can come
     first without holding the whole guide in memory. The temporary file
     replaces out_path only when everything was written.
@@ -28,7 +29,7 @@ def _write_filtered(inputs, out_path):
                 tempfile.TemporaryFile("w+", encoding="utf-8") as spool:
             out.write('<?xml version="1.0" encoding="UTF-8"?>\n<tv>\n')
             owner = {}
-            for index, (stream, keep_ids) in enumerate(inputs):
+            for index, (stream, keep_ids, prefix) in enumerate(inputs):
                 root = None
                 for event, elem in ET.iterparse(stream, events=("start", "end")):
                     if event == "start":
@@ -37,14 +38,16 @@ def _write_filtered(inputs, out_path):
                         continue
                     if elem.tag == "channel":
                         cid = elem.get("id")
-                        if cid in keep_ids and cid not in owner:
-                            owner[cid] = index
+                        if cid in keep_ids and prefix + cid not in owner:
+                            owner[prefix + cid] = index
+                            elem.set("id", prefix + cid)
                             elem.tail = None
                             out.write(ET.tostring(elem, encoding="unicode") + "\n")
                             count += 1
                     elif elem.tag == "programme":
                         cid = elem.get("channel")
-                        if cid in keep_ids and owner.get(cid, index) == index:
+                        if cid in keep_ids and owner.get(prefix + cid, index) == index:
+                            elem.set("channel", prefix + cid)
                             elem.tail = None
                             spool.write(ET.tostring(elem, encoding="unicode") + "\n")
                     else:
@@ -69,7 +72,7 @@ def _write_filtered(inputs, out_path):
 def filter_xmltv(streams, keep_ids, out_path):
     """Keep only the listed channels and their programmes; return the channel count."""
     keep_ids = set(keep_ids)
-    return _write_filtered([(stream, keep_ids) for stream in streams], out_path)
+    return _write_filtered([(stream, keep_ids, "") for stream in streams], out_path)
 
 
 def refresh_source_guide(source, channels, data_dir, get=http_get):
@@ -132,16 +135,22 @@ def read_schedule(path, now, hours=6, norm=None):
 
 
 def merge_guides(parts, out_path):
-    """Merge guide files, keeping from each only its listed ids; return the channel count."""
+    """Merge guide files, keeping from each only its listed ids; return the channel count.
+
+    Each part is (path, ids) or (path, ids, prefix). A prefix keeps ids from
+    different sources apart when two sources use the same id.
+    """
     handles = []
     try:
         inputs = []
-        for path, ids in parts:
+        for part in parts:
+            path, ids = part[0], part[1]
+            prefix = part[2] if len(part) > 2 else ""
             if not Path(path).exists():
                 continue
             handle = open(path, "rb")
             handles.append(handle)
-            inputs.append((handle, set(ids)))
+            inputs.append((handle, set(ids), prefix))
         return _write_filtered(inputs, out_path)
     finally:
         for handle in handles:

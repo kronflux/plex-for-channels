@@ -132,3 +132,18 @@ def test_no_temp_file_is_left_after_a_failure(tmp_path):
     with pytest.raises(ET.ParseError):
         guide.filter_xmltv([io.BytesIO(b"<tv><channel id='a'/><programme")], {"a"}, out)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_merge_prefix_keeps_equal_ids_from_two_sources_apart(tmp_path):
+    from guide import merge_guides
+    for name in ("a", "b"):
+        (tmp_path / f"{name}.xml").write_text(
+            f'<tv><channel id="g1"><display-name>{name}</display-name></channel>'
+            f'<programme start="20270101000000 +0000" channel="g1"><title>{name} show</title></programme></tv>',
+            encoding="utf-8")
+    out = tmp_path / "all.xml"
+    count = merge_guides([(tmp_path / "a.xml", {"g1"}, "a:"), (tmp_path / "b.xml", {"g1"}, "b:")], out)
+    text = out.read_text(encoding="utf-8")
+    assert count == 2
+    assert 'channel="a:g1"' in text and 'channel="b:g1"' in text
+    assert "a show" in text and "b show" in text

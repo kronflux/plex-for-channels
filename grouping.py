@@ -105,7 +105,12 @@ class Grouper:
         return bool(state and state["grouped"])
 
     def update(self, channels, schedules, store):
-        """Compare candidate pairs and return the entries of the combined list."""
+        """Compare candidate pairs and return the entries of the combined list.
+
+        schedules maps a channel id to {"programmes": [...]}. Pass None to
+        rebuild the entries from the pair states already held, without
+        running a new comparison.
+        """
         by_name = {}
         for channel in channels:
             key = normalise(channel["name"])
@@ -114,7 +119,7 @@ class Grouper:
 
         live = {channel["id"] for channel in channels}
         self.pairs = {k: v for k, v in self.pairs.items() if k <= live}
-        for members in by_name.values():
+        for members in by_name.values() if schedules is not None else ():
             for first, second in combinations(members, 2):
                 self._record(frozenset((first["id"], second["id"])),
                              self._compare(first, second, schedules))
