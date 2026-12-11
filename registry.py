@@ -21,6 +21,7 @@ PLAY_TIMEOUT = (3, 3)
 PLAY_MAX_TESTED = 3
 PLAY_MAX_SECONDS = 8
 PLAY_READ = 2048
+GUIDE_RESYNC_SECONDS = 60 * 60
 
 
 def _utc_now():
@@ -284,6 +285,9 @@ class Hub:
         self.entries = []
         self._entries_by_id = {}
         self.guides = {}
+        self.clock = time.monotonic
+        self._guide_stamps = {}
+        self._guides_synced_at = None
         self._hinted = set()
         self._lock = threading.RLock()
 
@@ -420,8 +424,41 @@ class Hub:
             self.guides[name] = ok
             if not ok:
                 self.log(f"[ERROR - {name.upper()}] Guide refresh failed; the previous guide is kept")
+        self._apply_guides()
+
+    def _guide_stamps_now(self):
+        stamps = {}
+        for name in self.registry.sources:
+            try:
+                stamps[name] = self.guide_path(name).stat().st_mtime
+            except OSError:
+                pass
+        return stamps
+
+    def _apply_guides(self):
+        """Compare schedules, regroup and rebuild the combined guide from the files on disk."""
+        self._guide_stamps = self._guide_stamps_now()
+        self._guides_synced_at = self.clock()
         self.regroup(self.read_schedules())
         self.rebuild_all_guide()
+
+    def sync_guides(self):
+        """Pick up guide files written by other jobs, such as the Plex guide.
+
+        A guide that was missing is merged in as soon as it appears. A guide
+        that was only rewritten is merged again at most once an hour, because
+        the Plex guide is rewritten every few minutes.
+        """
+        stamps = self._guide_stamps_now()
+        if stamps == self._guide_stamps:
+            return False
+        appeared = any(name not in self._guide_stamps for name in stamps)
+        recent = (self._guides_synced_at is not None
+                  and self.clock() - self._guides_synced_at < GUIDE_RESYNC_SECONDS)
+        if recent and not appeared:
+            return False
+        self._apply_guides()
+        return True
 
     def rebuild_all_guide(self):
         """Write data/all/epg.xml with the guide of every entry of the combined list."""

@@ -60,8 +60,8 @@ def test_no_checker_job_when_checks_are_off(server, make_hub):
     on = [name for name, *_ in server.background_jobs(make_hub(FakeSource("roku", ["A"])))]
     off = [name for name, *_ in server.background_jobs(
         make_hub(FakeSource("roku", ["A"]), check_streams=False))]
-    assert on == ["channels", "guides", "checker"]
-    assert off == ["channels", "guides"]
+    assert on == ["channels", "guides", "guide-sync", "checker"]
+    assert off == ["channels", "guides", "guide-sync"]
 
 
 def test_index_links_the_sources(server, make_hub):

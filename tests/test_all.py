@@ -124,3 +124,38 @@ def test_checks_off_ignores_hidden_flags_left_in_the_store(server, make_hub):
 
     assert pick_stream(members, hub.stream_url, hub.view, get=get) == "https://roku.test/roku-1.m3u8"
     assert asked == ["https://roku.test/roku-1.m3u8"]
+
+
+def test_a_guide_that_appears_later_is_merged_in(make_hub):
+    plex = FakeSource("plex", ["Plex One"])
+    roku = FakeSource("roku", ["Roku One"])
+    hub = make_hub(plex, roku)
+    (hub.data_dir / "roku").mkdir(parents=True)
+    (hub.data_dir / "roku" / "epg.xml").write_bytes(guide_xml("R", 1))
+    assert hub.sync_guides() is True
+    merged = hub.data_dir / "all" / "epg.xml"
+    assert 'id="roku:g1"' in merged.read_text(encoding="utf-8")
+    assert "plex:g1" not in merged.read_text(encoding="utf-8")
+    assert hub.sync_guides() is False
+
+    # The Plex guide is written by its own job, some time after the first merge
+    (hub.data_dir / "plex").mkdir(parents=True)
+    (hub.data_dir / "plex" / "epg.xml").write_bytes(guide_xml("P", 1))
+    assert hub.sync_guides() is True
+    assert 'id="plex:g1"' in merged.read_text(encoding="utf-8")
+
+
+def test_a_rewritten_guide_is_merged_again_only_after_an_hour(make_hub):
+    import os
+    clock = [1000.0]
+    hub = make_hub(FakeSource("plex", ["Plex One"]))
+    hub.clock = lambda: clock[0]
+    path = hub.data_dir / "plex" / "epg.xml"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(guide_xml("P", 1))
+    assert hub.sync_guides() is True
+    os.utime(path, (5000, 5000))
+    clock[0] += 600
+    assert hub.sync_guides() is False
+    clock[0] += 3600
+    assert hub.sync_guides() is True

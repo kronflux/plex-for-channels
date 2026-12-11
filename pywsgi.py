@@ -676,6 +676,7 @@ def epg_xml(provider, filename):
 
 CHANNEL_REFRESH_SECONDS = 2 * 60 * 60
 GUIDE_REFRESH_SECONDS = 6 * 60 * 60
+GUIDE_SYNC_SECONDS = 5 * 60
 FIRST_CYCLE_DELAY_SECONDS = 60
 
 def build_hub(env):
@@ -720,6 +721,8 @@ def background_jobs(target_hub):
     jobs = [
         ('channels', load_channels, 0, CHANNEL_REFRESH_SECONDS),
         ('guides', refresh_guides, 30, GUIDE_REFRESH_SECONDS),
+        # The Plex guide is written by its own scheduler, so it is picked up separately
+        ('guide-sync', target_hub.sync_guides, 120, GUIDE_SYNC_SECONDS),
     ]
     if target_hub.check_streams:
         jobs.append(('checker', target_hub.run_cycle, FIRST_CYCLE_DELAY_SECONDS,
