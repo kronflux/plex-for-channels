@@ -23,10 +23,13 @@ class Source:
 
     name is the route segment and the prefix of every channel id.
     check_concurrency is how many of its streams may be probed at once.
+    check_delay spaces the probes out.
     """
 
     name = ""
     check_concurrency = 4
+    # Seconds to wait after each stream check, for sources that limit request rates.
+    check_delay = 0
 
     def load_channels(self):
         """Return the current list of channels, or raise SourceError."""

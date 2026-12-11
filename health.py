@@ -24,6 +24,11 @@ BROWSER_AGENT = (
 )
 REFUSED = (401, 402, 403, 451)
 GONE = (404, 410)
+THROTTLED = 429
+# How long a source is left alone after it asks for fewer requests, and how
+# many such answers end its part of a cycle.
+THROTTLE_PAUSE_SECONDS = 60
+THROTTLE_LIMIT = 2
 
 STORE_VERSION = 1
 PRUNE_AFTER = timedelta(days=7)
@@ -63,6 +68,8 @@ def _fetch(url, headers, get, limit):
             return "refused", b"", url, ""
         if status in GONE:
             return "gone", b"", url, ""
+        if status == THROTTLED:
+            return "throttled", b"", url, ""
         if not 200 <= status < 300:
             return "unreachable", b"", url, ""
         final_url = getattr(response, "url", None) or url
@@ -145,7 +152,11 @@ def probe(url, headers=None, get=requests.get):
 
 
 def check_stream(url_fn, headers, sleep=time.sleep, get=requests.get):
-    """Probe a stream up to twice, 5 seconds apart. Returns (passed, last result)."""
+    """Probe a stream up to twice, 5 seconds apart. Returns (passed, last result).
+
+    passed is None when the server asked for fewer requests: that says nothing
+    about the stream, so it is neither a pass nor a failure.
+    """
     result = _failure("unreachable")
     for attempt in range(2):
         if attempt:
@@ -154,6 +165,8 @@ def check_stream(url_fn, headers, sleep=time.sleep, get=requests.get):
         result = probe(url, headers, get=get) if url else _failure("unreachable")
         if result.result == "ok":
             return True, result
+        if result.result == "throttled":
+            return None, result
     return False, result
 
 
@@ -261,7 +274,7 @@ class Checker:
     """Runs check cycles over sources and records the results in a store."""
 
     def __init__(self, store, fails_to_hide=2, check=check_stream, now=_utc_now,
-                 log=print, interval_minutes=120, clock=time.monotonic):
+                 log=print, interval_minutes=120, clock=time.monotonic, pause=time.sleep):
         self.store = store
         self.store.fails_to_hide = fails_to_hide
         self.check = check
@@ -269,12 +282,29 @@ class Checker:
         self.log = log
         self.interval = interval_minutes * 60
         self.clock = clock
+        self.pause = pause
         self._running = threading.Lock()
+        self._throttles = {}
 
     def _check_channel(self, source, channel, deadline):
-        if self.clock() >= deadline:
+        if self.clock() >= deadline or self._throttles.get(source.name, 0) >= THROTTLE_LIMIT:
             return None
+        outcome = self._check_once(source, channel)
+        if outcome[0] is None:
+            # Asked to slow down: wait, try this channel once more, and give up
+            # on the source for this cycle when it keeps asking.
+            self._throttles[source.name] = self._throttles.get(source.name, 0) + 1
+            self.pause(THROTTLE_PAUSE_SECONDS)
+            outcome = self._check_once(source, channel)
+            if outcome[0] is None:
+                self._throttles[source.name] += 1
+                return None
+        delay = getattr(source, "check_delay", 0)
+        if delay:
+            self.pause(delay)
+        return outcome
 
+    def _check_once(self, source, channel):
         def url_fn():
             try:
                 url = source.stream_url(channel["id"])
@@ -290,6 +320,7 @@ class Checker:
     def run_source(self, source, channels):
         """Check every channel of one source and apply the outage guard."""
         deadline = self.clock() + self.interval
+        self._throttles[source.name] = 0
         workers = max(1, getattr(source, "check_concurrency", 4))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             outcomes = list(pool.map(
@@ -315,6 +346,9 @@ class Checker:
         self.store.cycles[source.name] = dict(summary, streak=streak + 1 if bad else 0)
         if discarded:
             self.log(f"health: {source.name} cycle discarded, {failed} of {checked} failed")
+        if self._throttles.get(source.name, 0) >= THROTTLE_LIMIT:
+            self.log(f"health: {source.name} asked for fewer requests; "
+                     f"{len(channels) - checked} streams left for the next cycle")
         self.store.save()
         return summary
 

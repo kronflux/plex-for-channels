@@ -7,6 +7,10 @@ STREAM_HOST = "https://epg.provider.plex.tv"
 
 class PlexSource(Source):
     name = "plex"
+    # Plex allows 60 stream playlist requests a minute and a player watching a
+    # channel draws on the same allowance, so checks run one at a time, 20 a minute.
+    check_concurrency = 1
+    check_delay = 3
 
     def __init__(self, client):
         self.client = client

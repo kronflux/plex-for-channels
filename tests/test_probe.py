@@ -127,3 +127,12 @@ def test_segment_with_a_video_content_type_but_no_bytes_is_empty():
         "http://example.test/live/seg2.ts": FakeResponse(200, b"", {"Content-Type": "video/mp2t"}),
     })
     assert probe(BASE, get=get).result == "empty"
+
+
+def test_too_many_requests_is_throttled_not_a_failure():
+    get = router({BASE: FakeResponse(429, b"", {"Retry-After": "60"})})
+    assert probe(BASE, get=get).result == "throttled"
+    naps = []
+    passed, result = check_stream(lambda: BASE, {}, sleep=naps.append, get=get)
+    assert passed is None and result.result == "throttled"
+    assert naps == [] and len(get.calls) == 2

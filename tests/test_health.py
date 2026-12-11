@@ -135,3 +135,49 @@ def test_prune_removes_an_entry_unseen_for_eight_days(tmp_path):
     store.prune(T0 + timedelta(days=8))
     assert store.get("fake-old") is None
     assert store.get("fake-new") is not None
+
+
+class PacedSource:
+    name = "plex"
+    check_concurrency = 1
+    check_delay = 3
+
+    def stream_url(self, channel_id):
+        return f"https://plex.test/{channel_id}"
+
+
+def test_throttled_checks_change_nothing_and_end_the_source_early(tmp_path):
+    from health import Checker, HealthStore, ProbeResult
+    channels = [{"id": f"plex-{n}", "headers": {}, "url": None} for n in range(6)]
+    answers = {"plex-0": [(True, ProbeResult("ok", 1080, 5000000))],
+               "plex-1": [(None, ProbeResult("throttled", None, None)), (True, ProbeResult("ok", 720, 2000000))],
+               "plex-2": [(None, ProbeResult("throttled", None, None)), (None, ProbeResult("throttled", None, None))]}
+    asked = []
+
+    def check(url_fn, headers):
+        channel_id = url_fn().rsplit("/", 1)[-1]
+        asked.append(channel_id)
+        return answers[channel_id].pop(0)
+
+    naps = []
+    lines = []
+    store = HealthStore(tmp_path / "health.json", log=lines.append)
+    checker = Checker(store, check=check, log=lines.append, pause=naps.append)
+    summary = checker.run_source(PacedSource(), channels)
+
+    assert asked == ["plex-0", "plex-1", "plex-1", "plex-2", "plex-2"]
+    assert summary["checked"] == 2 and summary["failed"] == 0
+    assert store.get("plex-1")["height"] == 720
+    assert store.get("plex-2") is None and store.get("plex-5") is None
+    # One pause after each check, and one 60 second wait before each retry
+    assert naps == [3, 60, 3, 60]
+    assert any("fewer requests" in line and "4 streams" in line for line in lines)
+
+    # The next cycle starts with a clean count
+    answers.update({f"plex-{n}": [(True, ProbeResult("ok", None, None))] for n in range(6)})
+    assert checker.run_source(PacedSource(), channels)["checked"] == 6
+
+
+def test_plex_checks_are_paced():
+    from sources.plex_adapter import PlexSource
+    assert PlexSource.check_concurrency == 1 and PlexSource.check_delay == 3
