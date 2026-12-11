@@ -23,6 +23,11 @@ import io
 from threading import Thread, Event, Lock
 from urllib.parse import urljoin
 
+from html import escape as html_escape
+
+import registry as multi
+from health import Checker, HealthStore
+
 # Application version information
 VERSION = "5.0.0"
 UPDATED_DATE = "April 17 2025"
@@ -50,6 +55,9 @@ providers = {}
 # Load all provider modules
 for provider in PROVIDER_LIST:
     providers[provider] = importlib.import_module(provider).Client()
+
+# Sources beyond Plex, their health results and the combined list; set by start_sources()
+hub = None
 
 # Store trigger events for EPG generation
 trigger_events = {}
@@ -417,6 +425,32 @@ def create_or_serve_placeholder(channel_id):
         print(f"[ERROR] Failed to create placeholder: {e}")
         return abort(404)
 
+@app.route('/play/<path:channel_id>')
+def play(channel_id):
+    """
+    Redirects to a stream of the channel, trying its backups when it has any.
+    """
+    members = hub.members_for(channel_id) if hub is not None else []
+    if not members:
+        return abort(404)
+    url = multi.pick_stream(members, hub.stream_url, hub.store)
+    if not url:
+        return abort(502)
+    return redirect(url, code=302)
+
+@app.route('/status.json')
+def status_json():
+    """Report what was loaded and measured for each source."""
+    if hub is None:
+        return {"check_streams": False, "entries": 0, "sources": {}}
+    return hub.status(with_channels=request.args.get('channels') == '1')
+
+@app.route('/status')
+def status_page():
+    """Show the per-source status as a table."""
+    table = hub.status_html() if hub is not None else "<p>No sources have been started.</p>"
+    return f"{url_main}<h2 class='title is-4'>Source status</h2>{table}</section></body></html>"
+
 @app.route('/proxy')
 def proxy_index():
     """
@@ -498,12 +532,25 @@ def index():
         body_text = providers[provider].body_text(provider, host, geo_code_list)
         body += body_text
         body += "</div>"
-        
+
+    if hub is not None:
+        base_url = get_proxy_base_url()
+        rows = ''
+        for name in ['all'] + [n for n in hub.registry.sources if n not in providers]:
+            label = html_escape(name)
+            rows += (f"<li><strong>{label}</strong>: "
+                     f"<a href='{base_url}/{label}/playlist.m3u'>playlist</a>, "
+                     f"<a href='{base_url}/{label}/epg.xml'>guide</a></li>")
+        body += (f"<div class='content'><h2 class='title is-4'>All sources</h2><ul>{rows}</ul>"
+                 f"<p><a href='{base_url}/status'>Source status</a></p></div>")
+
     return f"{url_main}{body}</section></body></html>"
 
 @app.route("/<provider>/token")
 def token(provider):
     """Get auth tokens for a provider."""
+    if provider not in providers:
+        return abort(404)
     args = request.args
     token_keychain, error = providers[provider].token(args)
     
@@ -517,6 +564,10 @@ def playlist(provider):
     """Generate and serve M3U playlist for a provider."""
     args = request.args
     host = request.host
+    include_hidden = args.get('health') == 'all'
+
+    if provider not in providers:
+        return source_playlist(provider, include_hidden)
 
     m3u, error = providers[provider].generate_playlist(provider, args, host)
     
@@ -527,12 +578,36 @@ def playlist(provider):
     with map_lock:
         stream_map.update(providers[provider].proxy_map)
 
+    # Leave out the channels whose stream has failed its checks
+    if hub is not None and not include_hidden:
+        m3u = multi.filter_plex_playlist(m3u, hub.hidden_slugs(provider))
+
     response = Response(m3u, content_type='audio/x-mpegurl')
     return response
+
+def is_known_source(name):
+    """True for the combined list and for every enabled source that is not a provider."""
+    return hub is not None and (name == 'all' or name in hub.registry.sources)
+
+def source_playlist(provider, include_hidden):
+    """Serve the playlist of a source or of the combined list."""
+    if provider == 'all':
+        items = hub.combined_items(include_hidden) if hub is not None else []
+    elif is_known_source(provider):
+        items = hub.source_channels(provider, include_hidden)
+    else:
+        return abort(404)
+    m3u = multi.render_m3u(items, get_proxy_base_url(), numbers=provider != 'all')
+    return Response(m3u, content_type='audio/x-mpegurl')
 
 @app.get("/<provider>/channels.json")
 def channels_json(provider):
     """Return channel information as JSON."""
+    if provider not in providers:
+        if provider == 'all' or not is_known_source(provider):
+            return abort(404)
+        return [{key: value for key, value in channel.items() if key not in ('url', 'headers')}
+                for channel in hub.source_channels(provider, include_hidden=True)]
     args = request.args
     stations, err = providers[provider].channels(args)
     
@@ -544,6 +619,8 @@ def channels_json(provider):
 @app.get("/<provider>/rebuild_epg")
 def rebuild_epg(provider):
     """Trigger a complete rebuild of the EPG data."""
+    if provider not in providers:
+        return abort(404)
     providers[provider].rebuild_epg()
     trigger_epg_build(provider)
     return "Rebuilding EPG"
@@ -551,12 +628,16 @@ def rebuild_epg(provider):
 @app.get("/<provider>/build_epg")
 def build_epg(provider):
     """Trigger EPG generation without rebuilding."""
+    if provider not in providers:
+        return abort(404)
     trigger_epg_build(provider)
     return "Manually Triggering EPG"
 
 @app.route("/<provider>/watch/<id>")
 def watch(provider, id):
     """Redirect to the video stream for a specific channel."""
+    if provider not in providers:
+        return abort(404)
     video_url, err = providers[provider].generate_video_url(id)
     
     if err: 
@@ -570,6 +651,8 @@ def watch(provider, id):
 @app.get("/<provider>/<filename>")
 def epg_xml(provider, filename):
     """Serve EPG XML or compressed files."""
+    if provider not in providers and not is_known_source(provider):
+        return abort(404)
     file_path = f'data/{provider}/{filename}'
 
     try:
@@ -589,6 +672,67 @@ def epg_xml(provider, filename):
         return "XML Being Generated Please Standby", 404
 
 
+# === Sources, health checks and guides ===
+
+CHANNEL_REFRESH_SECONDS = 2 * 60 * 60
+GUIDE_REFRESH_SECONDS = 6 * 60 * 60
+FIRST_CYCLE_DELAY_SECONDS = 60
+
+def build_hub(env):
+    """Create the sources named in the environment with their health store and checker."""
+    check_streams = multi.env_flag(env.get('CHECK_STREAMS'))
+    fails_to_hide = multi.env_int(env.get('CHECK_FAILS_TO_HIDE'), 2, 1)
+    interval = multi.env_int(env.get('CHECK_INTERVAL_MINUTES'), 120, 15)
+
+    sources = multi.build_sources(env, providers.get('plex'))
+    store = HealthStore('data/health.json', fails_to_hide=fails_to_hide)
+    store.load()
+    checker = Checker(store, fails_to_hide=fails_to_hide, interval_minutes=interval)
+    new_hub = multi.Hub(multi.Registry(sources), store, 'data',
+                        check_streams=check_streams, checker=checker)
+    new_hub.check_interval_seconds = interval * 60
+    return new_hub
+
+def run_forever(name, job, first_delay, interval):
+    """Run a job now and then at a fixed interval; one failed run does not end the loop."""
+    time.sleep(first_delay)
+    while True:
+        try:
+            job()
+        except Exception as e:
+            print(f"[ERROR - SOURCES] {name} failed: {type(e).__name__}")
+        time.sleep(interval)
+
+def background_jobs(target_hub):
+    """The recurring jobs of the sources as (name, job, first delay, interval)."""
+    def load_channels():
+        target_hub.registry.load_all()
+        target_hub.regroup()
+
+    def refresh_guides():
+        # The first run can come before any channel list has loaded
+        if not target_hub.registry.all_channels():
+            target_hub.registry.load_all()
+        target_hub.refresh_guides()
+
+    jobs = [
+        ('channels', load_channels, 0, CHANNEL_REFRESH_SECONDS),
+        ('guides', refresh_guides, 30, GUIDE_REFRESH_SECONDS),
+    ]
+    if target_hub.check_streams:
+        jobs.append(('checker', target_hub.run_cycle, FIRST_CYCLE_DELAY_SECONDS,
+                     target_hub.check_interval_seconds))
+    return jobs
+
+def start_sources(env=None):
+    """Build the hub and start its background jobs."""
+    global hub
+    os.makedirs('data', exist_ok=True)
+    hub = build_hub(os.environ if env is None else env)
+    for name, job, first_delay, interval in background_jobs(hub):
+        Thread(target=run_forever, args=(name, job, first_delay, interval), daemon=True).start()
+    return hub
+
 # === Server Startup ===
 
 if __name__ == '__main__':
@@ -601,6 +745,9 @@ if __name__ == '__main__':
     # Start monitoring threads for all providers
     for provider in PROVIDER_LIST:
         Thread(target=monitor_thread, args=(provider,), daemon=True).start()
+
+    # Start the other sources, the stream checker and the guide refresh
+    start_sources()
 
     # Start the WSGI server
     try:
