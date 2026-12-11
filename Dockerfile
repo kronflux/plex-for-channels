@@ -17,6 +17,8 @@ RUN pip install --no-cache-dir --disable-pip-version-check --no-compile -r requi
 COPY pywsgi.py ./
 COPY plex.py ./
 COPY plex_tmsid.csv ./
+COPY registry.py health.py guide.py grouping.py ./
+COPY sources/ ./sources/
 
 # Run the server application
 CMD ["python3", "pywsgi.py"]
