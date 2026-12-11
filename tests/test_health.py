@@ -181,3 +181,30 @@ def test_throttled_checks_change_nothing_and_end_the_source_early(tmp_path):
 def test_plex_checks_are_paced():
     from sources.plex_adapter import PlexSource
     assert PlexSource.check_concurrency == 1 and PlexSource.check_delay == 3
+
+
+def test_sources_are_checked_side_by_side(tmp_path):
+    import threading
+    from health import Checker, HealthStore, ProbeResult
+    both_started = threading.Barrier(2, timeout=5)
+
+    class Named:
+        check_concurrency = 1
+
+        def __init__(self, name):
+            self.name = name
+
+        def stream_url(self, channel_id):
+            return f"https://{self.name}.test/{channel_id}"
+
+    def check(url_fn, headers):
+        # Passes only if the other source is being checked at the same moment
+        both_started.wait()
+        return True, ProbeResult("ok", None, None)
+
+    store = HealthStore(tmp_path / "health.json", log=lambda *a: None)
+    checker = Checker(store, check=check, log=lambda *a: None)
+    pairs = [(Named(n), [{"id": f"{n}-1", "headers": {}, "url": None}]) for n in ("plex", "roku")]
+    summaries = checker.run_cycle(pairs)
+    assert summaries == {"plex": summaries["plex"], "roku": summaries["roku"]}
+    assert store.get("plex-1")["last"] == "ok" and store.get("roku-1")["last"] == "ok"

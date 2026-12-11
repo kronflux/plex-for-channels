@@ -359,11 +359,19 @@ class Checker:
             return None
         try:
             summaries = {}
-            for source, channels in sources_with_channels:
+
+            def run(pair):
+                source, channels = pair
                 try:
                     summaries[source.name] = self.run_source(source, channels)
                 except Exception as exc:
                     self.log(f"health: {source.name} cycle failed: {type(exc).__name__}")
+
+            # Sources are checked side by side, so a slowly paced one does not hold up the rest.
+            pairs = list(sources_with_channels)
+            if pairs:
+                with ThreadPoolExecutor(max_workers=len(pairs)) as pool:
+                    list(pool.map(run, pairs))
             self.store.prune(self.now())
             self.store.save()
             return summaries
